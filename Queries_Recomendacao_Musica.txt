@@ -1,0 +1,105 @@
+CREATE CONSTRAINT artista_nome IF NOT EXISTS
+FOR (a:Artista) REQUIRE a.nome IS UNIQUE;
+
+CREATE CONSTRAINT musica_nome IF NOT EXISTS
+FOR (m:Musica) REQUIRE m.nome IS UNIQUE;
+
+CREATE CONSTRAINT genero_nome IF NOT EXISTS
+FOR (g:Genero) REQUIRE g.nome IS UNIQUE;
+
+-----------------------------------------------------------------------------------------------------------------------------------------
+
+LOAD CSV WITH HEADERS FROM 
+"https://raw.githubusercontent.com/camilamorg/Projeto_Neo4j_Recomendacao_Musica/refs/heads/main/Music_Info.csv" 
+AS row
+
+CALL {
+    WITH row
+    WITH row, split(row.tags, ",") AS tagList
+    
+    MERGE (m:Musica {nome: row.name})
+    MERGE (a:Artista {nome: row.artist})
+    MERGE (a)-[:CRIOU]->(m)
+
+    FOREACH(tag IN tagList |
+        MERGE (g:Genero {nome: trim(tag)})
+        MERGE (m)-[:PERTENCE_A]->(g)
+    )
+} IN TRANSACTIONS OF 1000 ROWS;
+
+-----------------------------------------------------------------------------------------------------------------------------------------
+
+LOAD CSV WITH HEADERS FROM 
+"https://raw.githubusercontent.com/camilamorg/Projeto_Neo4j_Recomendacao_Musica/refs/heads/main/Music_Info.csv" 
+AS row
+
+CALL {
+  WITH row
+  MATCH (m:Musica {nome: row.name})
+  SET m.trackId = row.track_id
+} IN TRANSACTIONS OF 1000 ROWS;
+
+-----------------------------------------------------------------------------------------------------------------------------------------
+
+LOAD CSV WITH HEADERS FROM 
+"https://raw.githubusercontent.com/camilamorg/Projeto_Neo4j_Recomendacao_Musica/refs/heads/main/User%20Listening.csv"
+
+AS row
+
+CALL {
+  WITH row
+  
+  MERGE (u:Usuario {id: row.user_id})
+  WITH row, u
+
+  MATCH (m:Musica {trackId: row.track_id})
+  WITH row, u, m
+
+  MERGE (u)-[r:OUVIU]->(m)
+  SET r.playCount = row.playcount
+
+} IN TRANSACTIONS OF 1000 ROWS;
+
+-----------------------------------------------------------------------------------------------------------------------------------------
+Recomendação de músicas ouvidas do mesmo artista
+
+MATCH (u:Usuario {id: "bd4c6e843f00bd476847fb75c47b4fb430a06856"})-[r:OUVIU]->(m:Musica)
+WHERE toInteger(r.playCount) > 1
+
+// achar artista relacionado
+MATCH (a:Artista)-[:CRIOU]-(m)
+
+// músicas alternativas do mesmo artista
+MATCH (a)-[:CRIOU]->(m2:Musica)
+WHERE NOT (u)-[:OUVIU]->(m2)
+
+RETURN m2.nome AS recomendacao,
+       a.nome AS artista,
+       m.nome AS baseado_no_que_voce_ouviu
+ORDER BY artista, m2.nome
+LIMIT 20;
+
+-----------------------------------------------------------------------------------------------------------------------------------------
+Recomendação de músicas mais ouvidas pelos usuários
+
+MATCH (m:Musica)<-[r:OUVIU]-(:Usuario)
+WITH m, sum(toInteger(r.playCount)) AS totalPlays
+WHERE totalPlays > 100
+RETURN m.nome, totalPlays
+order by totalPlays DESC
+
+-----------------------------------------------------------------------------------------------------------------------------------------
+Recomendação de músicas do mesmo gênero mas que o usuário ainda não ouviu
+
+MATCH (m:Musica {nome: "Mr. Brightside"})-[:PERTENCE_A]->(g:Genero)
+
+MATCH (g)<-[:PERTENCE_A]-(outra:Musica)
+WHERE outra <> m
+
+MATCH (u:Usuario {id: "bd4c6e843f00bd476847fb75c47b4fb430a06856"})
+WHERE NOT (u)-[:OUVIU]->(outra)
+
+RETURN outra.nome AS recomendacao, g.nome AS genero
+LIMIT 20;
+
+-----------------------------------------------------------------------------------------------------------------------------------------
